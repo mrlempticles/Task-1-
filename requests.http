@@ -1,0 +1,252 @@
+###
+# Identity Reconciliation — REST Client Scenarios
+# Works with the VS Code "REST Client" extension (humao.rest-client).
+# Install it, open this file, click "Send Request" above any ### block.
+#
+# Prerequisites: server must be running on http://localhost:3000
+#   npm run dev
+#
+# Run scenarios in order (top to bottom) for the full demo.
+# Each scenario builds on the state created by the previous one.
+###
+
+@baseUrl = http://localhost:3000
+@contentType = application/json
+
+# ─────────────────────────────────────────────────────────────────────────────
+# HEALTH CHECK
+# ─────────────────────────────────────────────────────────────────────────────
+
+### Health Check — should return { "status": "ok" }
+GET {{baseUrl}}/health
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SCENARIO 1: New Contact (Algorithm Step 2)
+# A brand-new email + phone that doesn't exist in the system.
+# Expected: primaryContactId=1, no secondaries, no duplicate.
+# ─────────────────────────────────────────────────────────────────────────────
+
+### 1a. Create first contact — Lorraine (new primary)
+POST {{baseUrl}}/identify
+Content-Type: {{contentType}}
+
+{
+  "email": "lorraine@hillvalley.edu",
+  "phoneNumber": "123456"
+}
+
+###
+# Expected response:
+# {
+#   "contact": {
+#     "primaryContactId": 1,
+#     "emails": ["lorraine@hillvalley.edu"],
+#     "phoneNumbers": ["123456"],
+#     "secondaryContactIds": []
+#   }
+# }
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SCENARIO 2: No New Information (Algorithm Step 3)
+# Exact same email + phone — should NOT create a duplicate.
+# Expected: same primaryContactId, same arrays, row count unchanged.
+# ─────────────────────────────────────────────────────────────────────────────
+
+### 2a. Same payload again — idempotent, no new contact created
+POST {{baseUrl}}/identify
+Content-Type: {{contentType}}
+
+{
+  "email": "lorraine@hillvalley.edu",
+  "phoneNumber": "123456"
+}
+
+###
+# Expected response: identical to scenario 1 — same primaryContactId, no secondary.
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SCENARIO 3: Secondary Contact Created (Algorithm Step 4)
+# Same email, new phone → new secondary linked to existing primary.
+# Expected: 2 phones in phoneNumbers, 1 secondaryContactId.
+# Primary's email/phone appear FIRST in their arrays.
+# ─────────────────────────────────────────────────────────────────────────────
+
+### 3a. New phone for existing email — creates secondary
+POST {{baseUrl}}/identify
+Content-Type: {{contentType}}
+
+{
+  "email": "lorraine@hillvalley.edu",
+  "phoneNumber": "999999"
+}
+
+###
+# Expected response:
+# {
+#   "contact": {
+#     "primaryContactId": 1,
+#     "emails": ["lorraine@hillvalley.edu"],
+#     "phoneNumbers": ["123456", "999999"],   ← primary's phone first
+#     "secondaryContactIds": [2]
+#   }
+# }
+
+### 3b. New email for existing phone — creates another secondary
+POST {{baseUrl}}/identify
+Content-Type: {{contentType}}
+
+{
+  "email": "lorraine.mcfly@hillvalley.edu",
+  "phoneNumber": "123456"
+}
+
+###
+# Expected response:
+# {
+#   "contact": {
+#     "primaryContactId": 1,
+#     "emails": ["lorraine@hillvalley.edu", "lorraine.mcfly@hillvalley.edu"],
+#     "phoneNumbers": ["123456", "999999"],
+#     "secondaryContactIds": [2, 3]
+#   }
+# }
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SCENARIO 4: Two Primaries Merge (Algorithm Step 5 — the tricky edge case)
+# Two separate primary contacts, previously unrelated.
+# A request that matches BOTH proves they're the same person.
+# Oldest primary wins; newer is demoted to secondary.
+# ─────────────────────────────────────────────────────────────────────────────
+
+### 4a. Create a second independent primary (phone only, no email match)
+POST {{baseUrl}}/identify
+Content-Type: {{contentType}}
+
+{
+  "email": null,
+  "phoneNumber": "777777"
+}
+
+###
+# Expected: new primary created (id=4 approximately, no secondaries).
+
+### 4b. MERGE — links both primaries via this cross-matching request
+# This request matches Lorraine (email match) AND the new contact (phone match).
+# They were separate identities — this reveals they're the same person.
+# Algorithm: older primary (Lorraine, id=1) wins; newer (id=4) is demoted.
+POST {{baseUrl}}/identify
+Content-Type: {{contentType}}
+
+{
+  "email": "lorraine@hillvalley.edu",
+  "phoneNumber": "777777"
+}
+
+###
+# Expected response (merged group):
+# {
+#   "contact": {
+#     "primaryContactId": 1,             ← oldest primary wins
+#     "emails": ["lorraine@hillvalley.edu", "lorraine.mcfly@hillvalley.edu"],
+#     "phoneNumbers": ["123456", "999999", "777777"],
+#     "secondaryContactIds": [2, 3, 4]   ← demoted primary now in this list
+#   }
+# }
+
+### 4c. Verify merge is stable — calling again returns same result
+POST {{baseUrl}}/identify
+Content-Type: {{contentType}}
+
+{
+  "email": "lorraine@hillvalley.edu",
+  "phoneNumber": "777777"
+}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SCENARIO 5: Validation Failures (400 errors)
+# ─────────────────────────────────────────────────────────────────────────────
+
+### 5a. Both fields missing — should return 400
+POST {{baseUrl}}/identify
+Content-Type: {{contentType}}
+
+{}
+
+###
+# Expected: 400 { "error": "At least one of email or phoneNumber must be provided" }
+
+### 5b. Both fields explicitly null — should return 400
+POST {{baseUrl}}/identify
+Content-Type: {{contentType}}
+
+{
+  "email": null,
+  "phoneNumber": null
+}
+
+###
+# Expected: 400 { "error": "At least one of email or phoneNumber must be provided" }
+
+### 5c. Invalid email format — should return 400
+POST {{baseUrl}}/identify
+Content-Type: {{contentType}}
+
+{
+  "email": "not-a-valid-email"
+}
+
+###
+# Expected: 400 { "error": "email must be a valid email address" }
+
+### 5d. Wrong content type (no body) — should return 400
+POST {{baseUrl}}/identify
+
+###
+# Expected: 400 error
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SCENARIO 6: Single-field Lookups
+# ─────────────────────────────────────────────────────────────────────────────
+
+### 6a. Look up by email only — returns full group
+POST {{baseUrl}}/identify
+Content-Type: {{contentType}}
+
+{
+  "email": "lorraine@hillvalley.edu"
+}
+
+### 6b. Look up by phone only — returns full group
+POST {{baseUrl}}/identify
+Content-Type: {{contentType}}
+
+{
+  "phoneNumber": "999999"
+}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SCENARIO 7: Rate Limiting (only visible if you fire 60+ requests quickly)
+# ─────────────────────────────────────────────────────────────────────────────
+
+### 7. This single request won't trigger the limit — for illustration only.
+#   To trigger it: run the requests.http in a loop or use a load testing tool.
+#   The limiter allows 60 requests per minute per IP; the 61st gets 429.
+POST {{baseUrl}}/identify
+Content-Type: {{contentType}}
+
+{
+  "email": "ratelimit-demo@example.com"
+}
+
+###
+# When rate-limited, response is:
+# HTTP/1.1 429 Too Many Requests
+# RateLimit: limit=60, remaining=0, reset=<seconds>
+# { "error": "Too many requests — please try again in a minute" }
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SCENARIO 8: Unknown Route
+# ─────────────────────────────────────────────────────────────────────────────
+
+### 8. Unknown path — should return 404 JSON (not HTML)
+GET {{baseUrl}}/unknown-path

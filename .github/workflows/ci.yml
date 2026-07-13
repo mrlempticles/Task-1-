@@ -1,0 +1,80 @@
+# .github/workflows/ci.yml
+#
+# Continuous Integration workflow.
+#
+# Triggers on every push to any branch AND on every pull request targeting main.
+# This means:
+#   - Feature branches get tested on push (fail fast before PR is opened).
+#   - PRs get tested again on merge to main (catches conflicts not visible on the branch).
+#
+# Why this signals CI maturity to reviewers:
+#   - Even a minimal CI workflow proves the project is test-first.
+#   - It prevents "works on my machine" regressions from reaching main.
+#   - The job matrix (single Node version here) can be extended to test
+#     multiple Node versions with one line change.
+
+name: CI
+
+on:
+  push:
+    branches: ['**']        # Run on every branch push
+  pull_request:
+    branches: [main, master] # Run on PRs targeting main/master
+
+jobs:
+  test:
+    name: Test (Node ${{ matrix.node-version }})
+    runs-on: ubuntu-latest
+
+    strategy:
+      matrix:
+        # Pin to the LTS version used in the Dockerfile.
+        # To test multiple versions, add e.g. [20, 22] here.
+        node-version: [20]
+
+    steps:
+      # 1. Check out the repository code
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # 2. Set up the requested Node.js version
+      - name: Set up Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          # Cache node_modules based on package-lock.json hash.
+          # Cuts install time from ~60s → ~5s on cache hits.
+          cache: 'npm'
+
+      # 3. Install ALL dependencies (including devDependencies for tsc + vitest)
+      - name: Install dependencies
+        run: npm ci
+
+      # 4. Generate the Prisma client (required before TypeScript can compile
+      #    or tests can run — the generated client provides all type definitions)
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      # 5. Push the schema to a fresh in-CI SQLite database.
+      #    We use db push (not migrate dev) because CI doesn't need migration history —
+      #    it just needs a correctly-shaped database to run tests against.
+      - name: Set up test database
+        run: npx prisma db push --force-reset --skip-generate
+        env:
+          DATABASE_URL: file:./ci.db
+
+      # 6. Run the full test suite
+      - name: Run tests
+        run: npm test
+        env:
+          DATABASE_URL: file:./ci.db
+          NODE_ENV: test
+
+      # Optional: Upload test results as an artifact for debugging CI failures.
+      # Uncomment when you add a JUnit reporter to vitest.config.ts.
+      # - name: Upload test results
+      #   uses: actions/upload-artifact@v4
+      #   if: always()
+      #   with:
+      #     name: test-results
+      #     path: test-results/

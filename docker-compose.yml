@@ -1,0 +1,36 @@
+version: '3.9'
+
+services:
+  identity-reconciliation:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      # Build the runtime stage only (default target)
+      target: runtime
+    container_name: identity-reconciliation
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      # SQLite DB file lives inside the mounted volume so data persists
+      # across container restarts and updates.
+      DATABASE_URL: file:/data/identity.db
+    volumes:
+      # Named volume keeps the SQLite file outside the container filesystem.
+      # In production, replace this service with a PostgreSQL service and
+      # update DATABASE_URL to the Postgres connection string.
+      - sqlite_data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  # Named volume — persists data even when `docker-compose down` is run.
+  # Use `docker-compose down -v` to also remove the data.
+  sqlite_data:
+    driver: local

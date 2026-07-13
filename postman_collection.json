@@ -1,0 +1,343 @@
+{
+  "info": {
+    "_postman_id": "identity-reconciliation-v1",
+    "name": "Identity Reconciliation API",
+    "description": "Full scenario collection for the Identity Reconciliation microservice.\n\nRun scenarios in order for the complete demo. Each scenario builds on the state created by the previous one.\n\nPrerequisite: server running at http://localhost:3000 (`npm run dev`)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Health Check",
+      "item": [
+        {
+          "name": "GET /health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["health"]
+            },
+            "description": "Liveness probe. Returns { status: 'ok', timestamp: '...' }. Used by Docker HEALTHCHECK and load balancers."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Scenario 1 — New Contact",
+      "description": "Algorithm Step 2: No existing contacts match → create a new primary contact.",
+      "item": [
+        {
+          "name": "1a. Create new primary contact",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"lorraine@hillvalley.edu\",\n  \"phoneNumber\": \"123456\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/identify",
+              "host": ["{{baseUrl}}"],
+              "path": ["identify"]
+            },
+            "description": "First ever request — creates a new primary contact.\nExpected: primaryContactId=1, emails=['lorraine@hillvalley.edu'], phoneNumbers=['123456'], secondaryContactIds=[]"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Scenario 2 — No New Information (Idempotency)",
+      "description": "Algorithm Step 3: All fields already exist in the identity group → return existing group without creating anything.",
+      "item": [
+        {
+          "name": "2a. Same payload — no duplicate created",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"lorraine@hillvalley.edu\",\n  \"phoneNumber\": \"123456\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/identify",
+              "host": ["{{baseUrl}}"],
+              "path": ["identify"]
+            },
+            "description": "Identical to scenario 1. Must return the same primaryContactId without creating a new row.\nExpected: identical response to 1a."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Scenario 3 — Secondary Contact Created",
+      "description": "Algorithm Step 4: Request introduces new information (new email or phone) → create secondary linked to existing primary.",
+      "item": [
+        {
+          "name": "3a. New phone for existing email",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"lorraine@hillvalley.edu\",\n  \"phoneNumber\": \"999999\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/identify",
+              "host": ["{{baseUrl}}"],
+              "path": ["identify"]
+            },
+            "description": "Email matches existing primary (id=1). Phone 999999 is new → creates secondary.\nExpected: primaryContactId=1, phoneNumbers=['123456','999999'] (primary first), secondaryContactIds=[2]"
+          },
+          "response": []
+        },
+        {
+          "name": "3b. New email for existing phone",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"lorraine.mcfly@hillvalley.edu\",\n  \"phoneNumber\": \"123456\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/identify",
+              "host": ["{{baseUrl}}"],
+              "path": ["identify"]
+            },
+            "description": "Phone matches existing primary. New email → creates another secondary.\nExpected: 2 emails, 2 phones, secondaryContactIds=[2,3]"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Scenario 4 — Two Primaries Merge (Edge Case)",
+      "description": "Algorithm Step 5: A request reveals two previously separate primary groups belong to the same person. Oldest primary wins; newer is demoted.",
+      "item": [
+        {
+          "name": "4a. Create second independent primary",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": null,\n  \"phoneNumber\": \"777777\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/identify",
+              "host": ["{{baseUrl}}"],
+              "path": ["identify"]
+            },
+            "description": "Creates a brand-new primary with only a phone number. No link to Lorraine's group yet.\nExpected: new primaryContactId (e.g. 4), phoneNumbers=['777777'], secondaryContactIds=[]"
+          },
+          "response": []
+        },
+        {
+          "name": "4b. MERGE — links both primaries",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"lorraine@hillvalley.edu\",\n  \"phoneNumber\": \"777777\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/identify",
+              "host": ["{{baseUrl}}"],
+              "path": ["identify"]
+            },
+            "description": "CRITICAL EDGE CASE: email matches Lorraine's group (primary id=1), phone matches the new group (primary id=4).\nAlgorithm: oldest primary wins (id=1). id=4 is demoted to secondary.\nExpected: primaryContactId=1, all emails+phones combined, secondaryContactIds includes 4."
+          },
+          "response": []
+        },
+        {
+          "name": "4c. Verify merge is stable",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"lorraine@hillvalley.edu\",\n  \"phoneNumber\": \"777777\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/identify",
+              "host": ["{{baseUrl}}"],
+              "path": ["identify"]
+            },
+            "description": "Same merge payload again — must return the same merged group without any changes.\nExpected: identical response to 4b."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Scenario 5 — Validation Failures",
+      "description": "Zod validation — should return HTTP 400 with a clear error message, never 500.",
+      "item": [
+        {
+          "name": "5a. Both fields missing — 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/identify",
+              "host": ["{{baseUrl}}"],
+              "path": ["identify"]
+            },
+            "description": "Expected: 400 { \"error\": \"At least one of email or phoneNumber must be provided\" }"
+          },
+          "response": []
+        },
+        {
+          "name": "5b. Both fields null — 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": null,\n  \"phoneNumber\": null\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/identify",
+              "host": ["{{baseUrl}}"],
+              "path": ["identify"]
+            },
+            "description": "Expected: 400 { \"error\": \"At least one of email or phoneNumber must be provided\" }"
+          },
+          "response": []
+        },
+        {
+          "name": "5c. Invalid email format — 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"not-a-valid-email\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/identify",
+              "host": ["{{baseUrl}}"],
+              "path": ["identify"]
+            },
+            "description": "Expected: 400 { \"error\": \"email must be a valid email address\" }"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Scenario 6 — Single-Field Lookups",
+      "description": "Looking up an existing identity with only one field — should return the full merged group.",
+      "item": [
+        {
+          "name": "6a. Lookup by email only",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"lorraine@hillvalley.edu\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/identify",
+              "host": ["{{baseUrl}}"],
+              "path": ["identify"]
+            },
+            "description": "Lookup by email alone — returns the full merged identity group."
+          },
+          "response": []
+        },
+        {
+          "name": "6b. Lookup by phone only",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phoneNumber\": \"999999\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/identify",
+              "host": ["{{baseUrl}}"],
+              "path": ["identify"]
+            },
+            "description": "Lookup by phone alone — returns the full merged identity group (same as 6a)."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Scenario 7 — Unknown Route (404)",
+      "item": [
+        {
+          "name": "7a. Unknown path — 404 JSON",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/unknown-path",
+              "host": ["{{baseUrl}}"],
+              "path": ["unknown-path"]
+            },
+            "description": "Expected: 404 { \"error\": \"Route not found\" } — JSON, never HTML."
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}
