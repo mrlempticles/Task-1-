@@ -39,7 +39,7 @@
  * keeping the client-facing API surface consistent.
  */
 
-import rateLimit from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 
 export const identifyRateLimiter = rateLimit({
   // Sliding window: 60 requests per minute per IP
@@ -63,7 +63,11 @@ export const identifyRateLimiter = rateLimit({
   //   app.set('trust proxy', 1)
   // so Express reads the real client IP from X-Forwarded-For instead of the
   // proxy's IP (which would collapse all clients into one rate-limit bucket).
-  keyGenerator: (req) => req.ip ?? 'unknown',
+  //
+  // ipKeyGenerator normalises IPv6 addresses (e.g. strips the ::ffff: prefix
+  // from IPv4-mapped addresses) so that IPv6 clients cannot trivially bypass
+  // the limit by switching between mapped and native representations.
+  keyGenerator: (req) => ipKeyGenerator(req.ip ?? ''),
 
   // Skip rate limiting for health-check probes (Docker, load balancers).
   // These come from trusted internal infrastructure, not external clients.
